@@ -1,0 +1,276 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Oswald:wght@400&family=Roboto+Condensed:wght@400;600;700&display=swap');
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: #E6E8EF;
+    font-family: 'Roboto Condensed', sans-serif;
+  }
+  #board {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+  }
+  .column {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .column-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: 'Oswald', sans-serif;
+    font-size: 0.95rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    background: #131826;
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 8px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .count {
+    margin-left: auto;
+    background: #1A2032;
+    color: #8B93A7;
+    font-size: 0.72rem;
+    padding: 1px 8px;
+    border-radius: 999px;
+  }
+  .column-body {
+    min-height: 220px;
+    border-radius: 10px;
+    padding: 2px 2px 90px 2px;
+    transition: background 0.15s ease;
+  }
+  .column-body.drop-target {
+    background: rgba(255,255,255,0.04);
+    outline: 2px dashed rgba(255,255,255,0.15);
+    outline-offset: -2px;
+  }
+  .empty-hint {
+    color: #8B93A7;
+    font-size: 0.78rem;
+    padding: 6px 4px;
+  }
+  .card {
+    background: #1A2032;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-left-width: 4px;
+    border-left-style: solid;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 6px;
+    height: 74px;
+    overflow: hidden;
+    cursor: grab;
+    user-select: none;
+    transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  }
+  .card:hover {
+    transform: translateY(-3px) scale(1.01);
+    box-shadow: 0 10px 24px rgba(0,0,0,0.35);
+    border-color: rgba(255,255,255,0.2);
+  }
+  .card:active { cursor: grabbing; }
+  .card.dragging { opacity: 0.35; }
+  .card.dragging:hover { transform: none; box-shadow: none; }
+  .card-title {
+    font-family: 'Oswald', sans-serif;
+    font-size: 1rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card-meta {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .tag-pill {
+    background: rgba(255,255,255,0.06);
+    color: #8B93A7;
+    font-size: 0.7rem;
+    padding: 1px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100px;
+  }
+  .prio-pill {
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+</style>
+</head>
+<body>
+<div id="board"></div>
+<script>
+(function () {
+  function post(type, extra) {
+    window.parent.postMessage(Object.assign({ type: type, isStreamlitMessage: true }, extra), "*");
+  }
+  function setValue(value) {
+    post("streamlit:setComponentValue", { value: value });
+  }
+  var lastReportedHeight = null;
+  function setFrameHeight() {
+    var height = document.documentElement.scrollHeight;
+    if (height === lastReportedHeight) return;
+    lastReportedHeight = height;
+    post("streamlit:setFrameHeight", { height: height });
+  }
+  function escapeHtml(s) {
+    var div = document.createElement("div");
+    div.textContent = s == null ? "" : String(s);
+    return div.innerHTML;
+  }
+
+  var draggedId = null;
+  var draggedFromCol = null;
+
+  function renderBoard(args) {
+    var board = document.getElementById("board");
+    board.innerHTML = "";
+    var columns = (args && args.columns) || [];
+
+    columns.forEach(function (col) {
+      var colEl = document.createElement("div");
+      colEl.className = "column";
+
+      var header = document.createElement("div");
+      header.className = "column-header";
+      var dot = document.createElement("span");
+      dot.className = "dot";
+      dot.style.background = col.color;
+      dot.style.boxShadow = "0 0 6px " + col.color;
+      header.appendChild(dot);
+      header.appendChild(document.createTextNode(col.label));
+      var count = document.createElement("span");
+      count.className = "count";
+      count.textContent = col.tasks.length;
+      header.appendChild(count);
+      colEl.appendChild(header);
+
+      var body = document.createElement("div");
+      body.className = "column-body";
+      body.dataset.colId = col.id;
+
+      if (col.tasks.length === 0) {
+        var hint = document.createElement("div");
+        hint.className = "empty-hint";
+        hint.textContent = "No tasks";
+        body.appendChild(hint);
+      }
+
+      col.tasks.forEach(function (t) {
+        var card = document.createElement("div");
+        card.className = "card";
+        card.draggable = true;
+        card.style.borderLeftColor = col.color;
+        card.dataset.taskId = t.id;
+
+        var titleEl = document.createElement("div");
+        titleEl.className = "card-title";
+        titleEl.textContent = t.title;
+        card.appendChild(titleEl);
+
+        var meta = document.createElement("div");
+        meta.className = "card-meta";
+        if (t.tag) {
+          var tagEl = document.createElement("span");
+          tagEl.className = "tag-pill";
+          tagEl.textContent = t.tag;
+          meta.appendChild(tagEl);
+        }
+        var prioEl = document.createElement("span");
+        prioEl.className = "prio-pill";
+        prioEl.style.color = t.priorityColor;
+        prioEl.textContent = t.priorityLabel;
+        meta.appendChild(prioEl);
+        card.appendChild(meta);
+
+        card.addEventListener("dragstart", function (e) {
+          draggedId = t.id;
+          draggedFromCol = col.id;
+          card.classList.add("dragging");
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", String(t.id));
+        });
+        card.addEventListener("dragend", function () {
+          card.classList.remove("dragging");
+          draggedId = null;
+          draggedFromCol = null;
+        });
+        card.addEventListener("click", function () {
+          setValue({ action: "select", id: t.id, nonce: Math.random() });
+        });
+
+        body.appendChild(card);
+      });
+
+      var dragCounter = 0;
+      body.addEventListener("dragenter", function (e) {
+        e.preventDefault();
+        dragCounter++;
+        body.classList.add("drop-target");
+      });
+      body.addEventListener("dragover", function (e) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+      });
+      body.addEventListener("dragleave", function () {
+        dragCounter--;
+        if (dragCounter <= 0) {
+          dragCounter = 0;
+          body.classList.remove("drop-target");
+        }
+      });
+      body.addEventListener("drop", function (e) {
+        e.preventDefault();
+        dragCounter = 0;
+        body.classList.remove("drop-target");
+        if (draggedId != null && draggedFromCol !== col.id) {
+          setValue({ action: "move", id: draggedId, to: col.id, nonce: Math.random() });
+        }
+        draggedId = null;
+        draggedFromCol = null;
+      });
+
+      colEl.appendChild(body);
+      board.appendChild(colEl);
+    });
+
+    setFrameHeight();
+  }
+
+  function onMessage(event) {
+    if (!event.data || event.data.type !== "streamlit:render") return;
+    renderBoard(event.data.args);
+  }
+
+  window.addEventListener("message", onMessage);
+  post("streamlit:componentReady", { apiVersion: 1 });
+  setFrameHeight();
+})();
+</script>
+</body>
+</html>
